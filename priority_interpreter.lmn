@@ -1,0 +1,126 @@
+{
+module(priority_interpreter).
+
+priority_interpreter.use :- 
+  set.use, state_space.use,
+  n(0), // 状態数
+  t(0). // 遷移数
+
+/**
+  * 初期化
+  */
+run@@Ret = priority_interpreter.run({init={$ini[]}}, PRs), n($n) :- $nn = $n+1 |
+    Ret = exp0(PRs, s(ID, {$ini[]}),
+	       state_space.state_map_find(state_space.state_map_init, {$ini[]}, ID), 
+	       set.init, set.init), 
+	      n($nn).
+
+
+// 不要なアトム等の削除のための処理
+garbage({@rules}) :- .
+garbage=[{@rules}|X] :- garbage=X.
+garbage=[] :- .
+
+
+/**
+  * 書き換え実行
+  */
+
+exp0@@Ret = exp0(PRs, S0, Map, Ss, Ts), S0=s($id, {$ini[]}) :- int($id) |
+    Ret = exp(PRs, [s($id, {$ini[]})], Map, set.insert(Ss, $id), Ts), ini($id).
+
+// 状態スタックが空のときに終了
+exp_@@Ret = exp({$rules[]}, [], Map, Ss, Ts), ini(I) :-
+    Ret = state_space(I, Map, Ss, Ts).
+
+// 優先度付きルールのコピー
+exp@@Ret = exp({rules=$l[]}, S0, Map, Ss, Ts) :-
+    Ret = exp_pop_rules({rules=$l[]}, restRules=$l[], S0, Map, Ss, Ts).
+
+// ルール集合が空でないとき，先頭のルール集合を取り出す
+exp_pop_rules@@Ret = exp_pop_rules(PRs, restRules=[X|Rest], S0, Map, Ss, Ts) :-
+    Ret = exp_react(PRs, restRules=Rest, S0, Map, Ss, Ts, rs(X)).
+
+// ルール集合が空のとき，スタックの次の状態から探索を行う
+exp_pop_rules_@@Ret = exp_pop_rules(PRs, restRules=[], [s($id, {$src[]})|Stk], Map, Ss, Ts) :-
+    int($id) |
+    Ret = exp(PRs, Stk, Map, Ss, Ts).
+
+// 書き換え実行
+exp_react@@Ret = exp_react(PRs, RestRules, S0, Map, Ss, Ts, rs(Rs)), S0=[s($id, {$src[]})|Stk] :-  
+    int($id) |
+    Ret = suc(PRs, RestRules, Stk, Suc, p($id, {$src[]}), Map, Ss, Ts, from_exp),
+    Suc = state_space.react_nd_set(Rs, {$src[]}, garbage).
+
+
+/**
+  * 状態空間の探索
+  */
+
+// 遷移先がないとき，次の優先度のルール集合を試す
+suc_@@Ret = suc(PRs, RestRules, Stk, [], p($id, {$src[]}), Map, Ss, Ts, from_exp) :- 
+    int($id) |
+    Ret = exp_pop_rules(PRs, RestRules, [s($id, {$src[]})|Stk], Map, Ss, Ts).
+
+// 遷移先があるとき，state_map の更新を行う
+suc@@Ret = suc(PRs, RestRules, Stk, [{$dest[]}|Suc], Src, Map, Ss, Ts, React) :-
+    unary(React) |
+    M = state_space.state_map_find(Map, {$dest[]}, ID),
+    Ret = ns0(PRs, RestRules, Stk, Suc, Src, p(ID, {$dest[]}), M, Ss, Ts).
+
+// 現在の優先度のルールの集合で全ての遷移先を探索し終えたとき
+// スタックの先頭状態の探索を行う
+suc_after_update@@Ret = suc(PRs, restRules=Rest, Stk, [], p($id, {$src[]}), Map, Ss, Ts, after_update) :- 
+    int($id) |
+    Ret = exp(PRs, Stk, Map, Ss, Ts), garbage=Rest.
+
+
+/**
+  * 状態集合の更新
+  */
+
+// 状態の検索
+ns0@@Ret = ns0(PRs, RestRules, Stk, Suc, Src, p($d, D), Map, Ss, Ts) :- int($d) |
+    Ret = ns(PRs, RestRules, Stk, Suc, Res, Src, p($d, D), Map, S, Ts),
+    S = set.find(Ss, $d, Res).
+
+// 既に状態集合に含まれている場合
+// 遷移集合のみ更新
+ns@@Ret = ns(PRs, RestRules, Stk, Suc, some, p($s, Src), p($d, Dst), Map, Ss, Ts) :-
+    int($s), int($d) |
+    Ret = nt(PRs, RestRules, Stk, Suc, Res, p($s, Src), p($d, Dst), Map, Ss, T),
+    T = set.find(Ts, '.'($s, $d), Res).
+
+// まだ状態集合に含まれていない場合
+// 状態集合と遷移集合を更新
+ns_@@Ret = ns(PRs, RestRules, Stk, Suc, none, p($s, Src), p($d, Dst), Map, Ss, Ts), n($n), t($t) :-
+    int($s), int($d), $nn=$n+1, $tt=$t+1|
+    Ret = suc(PRs, RestRules, [s($d, Dst)|Stk], Suc, p($s, Src), Map, S, T, after_update),
+    S = set.insert(Ss, $d), T = set.insert(Ts, '.'($s, $d)),
+    n($nn), t($tt).
+
+
+/**
+  * 遷移集合の更新
+  */
+
+// 既に遷移集合に含まれている場合
+nt@@Ret = nt(PRs, RestRules, Stk, Suc, some, Src, p($d, {$dest[]}), Map, Ss, Ts) :-
+    int($d) |
+    Ret = suc(PRs, RestRules, Stk, Suc, Src, Map, Ss, Ts, after_update).
+
+// まだ遷移集合に含まれていない場合
+nt_@@Ret = nt(PRs, RestRules, Stk, Suc, none, p($s, Src), p(D, {$dest[]}), Map, Ss, Ts), t($t) :-
+    int($s), $tt=$t+1 |
+    Ret = suc(PRs, RestRules, Stk, Suc, p($s, Src), Map, Ss, set.insert(Ts, '.'($s, D)), after_update), t($tt).
+
+
+/**
+  * 状態遷移系の出力
+  */
+
+Ret = state_space(I, M, S, T) :-
+Ret = ss(I, M, set.to_list(S), set.to_list(T)).
+Ret = ss(I, M, [$x|S], T) :- int($x) |
+Ret = ss(I, state_space.state_map_find(M, $x, Res), S, T), state($x, Res).
+}

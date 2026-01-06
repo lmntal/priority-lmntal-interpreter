@@ -1,0 +1,9 @@
+priority_interpreter.use.
+
+ret = priority_interpreter.run(
+  {init={a, a, a.}},
+  {rules=[
+    {a :- b.},
+    {b :- c.}
+  ]}
+).
